@@ -1,6 +1,6 @@
 # iict_bites
 
-A new Flutter project.
+A new Flutter project. It makes easy for both student and staff to manage everything.
 
 ## Getting Started
 
