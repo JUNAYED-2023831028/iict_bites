@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "366978173456",
+    "project_id": "iict-bites",
+    "storage_bucket": "iict-bites.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:366978173456:android:f4e3555ea80e4730405895",
+        "android_client_info": {
+          "package_name": "com.example.iict_bites"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBbm-avXBns4v5sTibBDin_IRDa8JqCWtk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
