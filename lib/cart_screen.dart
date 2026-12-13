@@ -293,7 +293,17 @@ class _CartScreenState extends State<CartScreen> {
                                 IconButton(
                                   visualDensity: VisualDensity.compact,
                                   icon: const Icon(Icons.add, color: AppTheme.primaryDark),
-                                  onPressed: () => cart.add(id, item['name'] as String, item['price'] as int),
+                                  onPressed: () {
+                                    if ((item['qty'] as int) >= AppConfig.maxPerStudent) {
+                                      showAppSnack(
+                                        context,
+                                        'Max ${AppConfig.maxPerStudent} per student per day',
+                                        error: true,
+                                      );
+                                      return;
+                                    }
+                                    cart.add(id, item['name'] as String, item['price'] as int);
+                                  },
                                 ),
                               ],
                             ),

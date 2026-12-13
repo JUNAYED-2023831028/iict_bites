@@ -16,6 +16,7 @@ class AppConfig {
   static const int prepMinutes = 5;
   static const int cancelWindowMinutes = 3;
   static const int defaultDailyLimit = 100;
+  static const int maxPerStudent = 2;
   static const bool enforceOpenHours = false;
 
   static const List<String> categories = ['breakfast', 'lunch', 'snacks'];

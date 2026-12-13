@@ -20,6 +20,7 @@ class _MenuScreenState extends State<MenuScreen> {
   late final Stream<QuerySnap> menuStream;
   late final Stream<QuerySnap> myOrdersStream;
   late Stream<QuerySnap> stockStream;
+  late Stream<DocumentSnapshot<Map<String, dynamic>>> limitStream;
 
   @override
   void initState() {
@@ -27,6 +28,7 @@ class _MenuScreenState extends State<MenuScreen> {
     final db = FirebaseFirestore.instance;
     menuStream = db.collection('menu').snapshots();
     stockStream = _makeStockStream();
+    limitStream = _makeLimitStream();
     myOrdersStream = db
         .collection('orders')
         .where('uid', isEqualTo: FirebaseAuth.instance.currentUser!.uid)
@@ -38,6 +40,14 @@ class _MenuScreenState extends State<MenuScreen> {
     return FirebaseFirestore.instance
         .collection('daily_stock')
         .where('date', isEqualTo: cart.dateKey)
+        .snapshots();
+  }
+
+  Stream<DocumentSnapshot<Map<String, dynamic>>> _makeLimitStream() {
+    final uid = FirebaseAuth.instance.currentUser!.uid;
+    return FirebaseFirestore.instance
+        .collection('student_daily')
+        .doc('${cart.dateKey}_$uid')
         .snapshots();
   }
 
@@ -67,10 +77,21 @@ class _MenuScreenState extends State<MenuScreen> {
       if (ok != true || !mounted) return;
     }
     cart.setPreorder(preorder);
-    setState(() => stockStream = _makeStockStream());
+    setState(() {
+      stockStream = _makeStockStream();
+      limitStream = _makeLimitStream();
+    });
   }
 
-  void _addToCart(String id, String name, int price, int remaining) {
+  void _addToCart(String id, String name, int price, int remaining, int myLeft) {
+    if (cart.qtyOf(id) >= myLeft) {
+      showAppSnack(
+        context,
+        'Max ${AppConfig.maxPerStudent} per student per day',
+        error: true,
+      );
+      return;
+    }
     if (cart.qtyOf(id) >= remaining) {
       showAppSnack(context, 'Only $remaining left', error: true);
       return;
@@ -222,11 +243,27 @@ class _MenuScreenState extends State<MenuScreen> {
               );
             }
 
-            return ListenableBuilder(
-              listenable: cart,
-              builder: (context, _) {
-                return TabBarView(
-                  children: AppConfig.categories.map((cat) => _categoryList(cat, docs, ordered)).toList(),
+            return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: limitStream,
+              builder: (context, limitSnap) {
+                if (limitSnap.hasError) return Center(child: Text('Error: ${limitSnap.error}'));
+                if (!limitSnap.hasData) return const Center(child: CircularProgressIndicator());
+
+                final mine = <String, int>{};
+                final raw = limitSnap.data!.data()?['items'];
+                if (raw is Map) {
+                  raw.forEach((k, v) => mine[k.toString()] = asInt(v));
+                }
+
+                return ListenableBuilder(
+                  listenable: cart,
+                  builder: (context, _) {
+                    return TabBarView(
+                      children: AppConfig.categories
+                          .map((cat) => _categoryList(cat, docs, ordered, mine))
+                          .toList(),
+                    );
+                  },
                 );
               },
             );
@@ -236,7 +273,7 @@ class _MenuScreenState extends State<MenuScreen> {
     );
   }
 
-  Widget _categoryList(String cat, List<DocSnap> docs, Map<String, int> ordered) {
+  Widget _categoryList(String cat, List<DocSnap> docs, Map<String, int> ordered, Map<String, int> mine) {
     final list = docs.where((d) {
       final m = d.data();
       final itemCat = (m['category'] as String?) ?? 'snacks';
@@ -259,11 +296,11 @@ class _MenuScreenState extends State<MenuScreen> {
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 110),
       itemCount: list.length,
-      itemBuilder: (context, i) => _itemCard(list[i], ordered),
+      itemBuilder: (context, i) => _itemCard(list[i], ordered, mine),
     );
   }
 
-  Widget _itemCard(DocSnap doc, Map<String, int> ordered) {
+  Widget _itemCard(DocSnap doc, Map<String, int> ordered, Map<String, int> mine) {
     final m = doc.data();
     final id = doc.id;
     final name = m['name'] as String;
@@ -273,7 +310,11 @@ class _MenuScreenState extends State<MenuScreen> {
     final available = m['available'] != false;
     final remaining = limit - (ordered[id] ?? 0);
     final soldOut = remaining <= 0;
-    final canOrder = available && !soldOut;
+    final myCount = mine[id] ?? 0;
+    final myLeft = AppConfig.maxPerStudent - myCount;
+    final baseOrderable = available && !soldOut;
+    final limitReached = baseOrderable && myLeft <= 0;
+    final canOrder = baseOrderable && !limitReached;
     final qty = cart.qtyOf(id);
     final ratingCount = asInt(m['ratingCount']);
     final avg = ratingCount == 0 ? 0.0 : asInt(m['ratingSum']) / ratingCount;
@@ -286,6 +327,9 @@ class _MenuScreenState extends State<MenuScreen> {
     } else if (soldOut) {
       stockText = 'Sold out';
       stockColor = AppTheme.danger;
+    } else if (limitReached) {
+      stockText = 'Limit reached';
+      stockColor = const Color(0xFFE67E22);
     } else if (remaining <= 10) {
       stockText = 'Only $remaining left';
       stockColor = const Color(0xFFE67E22);
@@ -299,7 +343,7 @@ class _MenuScreenState extends State<MenuScreen> {
       action = const SizedBox.shrink();
     } else if (qty == 0) {
       action = ElevatedButton(
-        onPressed: () => _addToCart(id, name, price, remaining),
+        onPressed: () => _addToCart(id, name, price, remaining, myLeft),
         style: AppTheme.primaryButton(radius: 12).copyWith(
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 18, vertical: 10)),
         ),
@@ -323,7 +367,7 @@ class _MenuScreenState extends State<MenuScreen> {
             IconButton(
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.add, color: AppTheme.primaryDark),
-              onPressed: () => _addToCart(id, name, price, remaining),
+              onPressed: () => _addToCart(id, name, price, remaining, myLeft),
             ),
           ],
         ),
@@ -395,6 +439,13 @@ class _MenuScreenState extends State<MenuScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    myCount > 0
+                        ? 'Max ${AppConfig.maxPerStudent} per student • you ordered $myCount'
+                        : 'Max ${AppConfig.maxPerStudent} per student',
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 11),
                   ),
                 ],
               ),

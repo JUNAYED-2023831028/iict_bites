@@ -11,6 +11,10 @@ class OrderService {
     return _db.collection('daily_stock').doc('${dateKey}_$itemId');
   }
 
+  static DocumentReference<Map<String, dynamic>> _studentDailyRef(String dateKey, String uid) {
+    return _db.collection('student_daily').doc('${dateKey}_$uid');
+  }
+
   static Future<Map<String, dynamic>> placeOrder({
     required DateTime pickupAt,
     String paymentMethod = PaymentMethod.cash,
@@ -40,6 +44,7 @@ class OrderService {
     final code = (1000 + Random().nextInt(9000)).toString();
     final orderRef = _db.collection('orders').doc();
     final counterRef = _db.collection('counters').doc(dateKey);
+    final limitRef = _studentDailyRef(dateKey, user.uid);
 
     int token = 0;
     int total = 0;
@@ -49,6 +54,13 @@ class OrderService {
       total = 0;
       finalItems = [];
       final stockSnaps = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+
+      final limitSnap = await tx.get(limitRef);
+      final alreadyRaw = limitSnap.data()?['items'];
+      final already = <String, int>{};
+      if (alreadyRaw is Map) {
+        alreadyRaw.forEach((k, v) => already[k.toString()] = asInt(v));
+      }
 
       for (final line in cartLines) {
         final id = line['id'] as String;
@@ -71,6 +83,17 @@ class OrderService {
         if (qty > remaining) {
           throw Exception(remaining <= 0 ? '$name is sold out' : 'Only $remaining $name left');
         }
+
+        final mine = already[id] ?? 0;
+        final canStillOrder = AppConfig.maxPerStudent - mine;
+        if (qty > canStillOrder) {
+          throw Exception(
+            canStillOrder <= 0
+                ? 'You already ordered the maximum ${AppConfig.maxPerStudent} of $name for this day'
+                : 'You can order only $canStillOrder more of $name (max ${AppConfig.maxPerStudent} per student per day)',
+          );
+        }
+
         final price = asInt(menu['price']);
         stockSnaps[id] = stockSnap;
         finalItems.add({'id': id, 'name': name, 'price': price, 'qty': qty});
@@ -80,15 +103,29 @@ class OrderService {
       final counterSnap = await tx.get(counterRef);
       token = asInt(counterSnap.data()?['last']) + 1;
 
+      final updatedMine = <String, int>{};
       for (final item in finalItems) {
         final id = item['id'] as String;
+        final qty = item['qty'] as int;
         final ordered = asInt(stockSnaps[id]!.data()?['ordered']);
         tx.set(_stockRef(dateKey, id), {
           'date': dateKey,
           'itemId': id,
-          'ordered': ordered + (item['qty'] as int),
+          'ordered': ordered + qty,
         });
+        updatedMine[id] = (already[id] ?? 0) + qty;
       }
+
+      tx.set(
+        limitRef,
+        {
+          'date': dateKey,
+          'uid': user.uid,
+          'items': updatedMine,
+        },
+        SetOptions(merge: true),
+      );
+
       tx.set(counterRef, {'last': token});
       tx.set(orderRef, {
         'uid': user.uid,
@@ -159,6 +196,7 @@ class OrderService {
       }
 
       final dateKey = (data['orderDate'] as String?) ?? '';
+      final ownerUid = (data['uid'] as String?) ?? '';
       final items = ((data['items'] as List?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
@@ -167,6 +205,13 @@ class OrderService {
       for (final item in items) {
         final id = item['id'] as String;
         stockSnaps[id] = await tx.get(_stockRef(dateKey, id));
+      }
+
+      DocumentSnapshot<Map<String, dynamic>>? limitSnap;
+      DocumentReference<Map<String, dynamic>>? limitRef;
+      if (ownerUid.isNotEmpty) {
+        limitRef = _studentDailyRef(dateKey, ownerUid);
+        limitSnap = await tx.get(limitRef);
       }
 
       for (final item in items) {
@@ -178,6 +223,21 @@ class OrderService {
           'itemId': id,
           'ordered': updated < 0 ? 0 : updated,
         });
+      }
+
+      if (limitSnap != null && limitSnap.exists && limitRef != null) {
+        final currentRaw = limitSnap.data()?['items'];
+        final current = <String, int>{};
+        if (currentRaw is Map) {
+          currentRaw.forEach((k, v) => current[k.toString()] = asInt(v));
+        }
+        final reduced = <String, int>{};
+        for (final item in items) {
+          final id = item['id'] as String;
+          final left = (current[id] ?? 0) - asInt(item['qty']);
+          reduced[id] = left < 0 ? 0 : left;
+        }
+        tx.set(limitRef, {'items': reduced}, SetOptions(merge: true));
       }
 
       final update = <String, dynamic>{
