@@ -9,7 +9,7 @@ int asInt(dynamic v) => (v as num?)?.toInt() ?? 0;
 String cleanError(Object e) => e.toString().replaceFirst('Exception: ', '');
 
 class AppConfig {
-  static const String appName = 'BiteQ';
+  static const String appName = 'IICT Cafeteria';
   static const String cafeteriaName = 'SUST IICT Cafeteria';
   static const int openHour = 8;
   static const int closeHour = 17;
